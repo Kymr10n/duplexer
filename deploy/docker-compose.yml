@@ -3,6 +3,19 @@ services:
     container_name: ${CONTAINER_NAME:-duplexer}
     image: ${IMAGE_NAME:-duplexer:latest}
     restart: unless-stopped
+    user: "${USER_ID:-1000}:${GROUP_ID:-1000}"
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
     volumes:
       - ${INBOX_PATH:?set INBOX_PATH in .env}:/duplex-inbox
       - ${CONSUME_PATH:?set CONSUME_PATH in .env}:/paperless-consume

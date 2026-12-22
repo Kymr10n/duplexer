@@ -7,7 +7,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     procps \
     && rm -rf /var/lib/apt/lists/*
 
-RUN groupadd -r duplexer && useradd -r -g duplexer -s /bin/bash duplexer \
+# Match the owner of the mounted directories, see USER_ID/GROUP_ID in .env
+ARG UID=1000
+ARG GID=1000
+RUN groupadd -g "$GID" duplexer && useradd -u "$UID" -g "$GID" -M -s /bin/bash duplexer \
     && mkdir -p /duplex-inbox /paperless-consume /logs /app \
     && chown duplexer:duplexer /duplex-inbox /paperless-consume /logs
 

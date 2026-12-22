@@ -5,6 +5,15 @@ services:
     build: ./docker
     container_name: duplexer-dev
     restart: unless-stopped
+    user: "${USER_ID:-1000}:${GROUP_ID:-1000}"
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - ./test-inbox:/duplex-inbox
       - ./test-outbox:/paperless-consume

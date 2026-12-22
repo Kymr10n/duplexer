@@ -1,76 +1,72 @@
-# Load environment variables from .env file if it exists
+# Load .env if present: NAS_HOST, DOCKER_CONTEXT, NAS paths, USER_ID, GROUP_ID, image names.
 ifneq (,$(wildcard ./.env))
     include .env
     export
 endif
 
-# Default values if not set in .env
-NAS_CTX ?= $(DOCKER_CONTEXT)
 IMAGE_NAME ?= duplexer:latest
-DEV_IMAGE_NAME ?= duplexer:dev
 CONTAINER_NAME ?= duplexer
+USER_ID ?= 1000
+GROUP_ID ?= 1000
 
-# Production builds and deployment
+BUILD_ARGS = --build-arg UID=$(USER_ID) --build-arg GID=$(GROUP_ID) -t $(IMAGE_NAME) ./docker
+REMOTE = docker --context $(DOCKER_CONTEXT)
+COMPOSE = $(REMOTE) compose --env-file .env -f deploy/docker-compose.yml
+DEV_COMPOSE = docker compose -f docker-compose.dev.yml
+SCRIPTS = $(wildcard docker/scripts/*.sh scripts/*.sh test/*.sh *.sh)
+
+.PHONY: build-local build-remote up down restart logs status health \
+        dev-setup dev-up dev-down dev-logs dev-shell test test-docker
+
+# --- NAS deployment ---------------------------------------------------------
 build-local:
-	docker build -t $(IMAGE_NAME) ./docker
+	docker build $(BUILD_ARGS)
 
 build-remote:
-	docker --context $(NAS_CTX) build -t $(IMAGE_NAME) ./docker
+	$(REMOTE) build $(BUILD_ARGS)
 
 up:
-	docker --context $(NAS_CTX) compose -f ./deploy/docker-compose.yml up -d
+	$(COMPOSE) up -d
 
 down:
-	docker --context $(NAS_CTX) compose -f ./deploy/docker-compose.yml down
-
-logs:
-	docker --context $(NAS_CTX) logs -f duplexer
+	$(COMPOSE) down
 
 restart:
-	docker --context $(NAS_CTX) compose -f ./deploy/docker-compose.yml restart
+	$(COMPOSE) restart
 
-# Development commands
+logs:
+	$(REMOTE) logs -f $(CONTAINER_NAME)
+
+status:
+	$(REMOTE) ps --filter name=$(CONTAINER_NAME)
+
+health:
+	$(REMOTE) exec $(CONTAINER_NAME) /app/health_check.sh
+
+# --- Local development ------------------------------------------------------
 dev-setup:
 	./setup-dev.sh
 
-dev-build:
-	docker build -t $(DEV_IMAGE_NAME) ./docker
-
 dev-up:
-	docker-compose -f docker-compose.dev.yml up -d
+	$(DEV_COMPOSE) up -d --build duplexer
 
 dev-down:
-	docker-compose -f docker-compose.dev.yml down
+	$(DEV_COMPOSE) down
 
 dev-logs:
-	docker logs -f duplexer-dev
+	$(DEV_COMPOSE) logs -f duplexer
 
 dev-shell:
-	docker exec -it duplexer-dev bash
+	$(DEV_COMPOSE) exec duplexer bash
 
-# Testing and validation
+# --- Tests ------------------------------------------------------------------
+# Needs shellcheck, qpdf, pdftotext (poppler-utils) and python3.
 test:
-	@echo "Running shellcheck on scripts..."
-	find docker/scripts -name "*.sh" -exec shellcheck {} +
-	@echo "Testing script syntax..."
-	bash -n docker/scripts/watch.sh
-	bash -n docker/scripts/merge_once.sh
-	bash -n docker/scripts/health_check.sh
-	bash -n docker/scripts/logrotate.sh
+	shellcheck -x -P SCRIPTDIR $(SCRIPTS)
+	test/test_merge.sh
 
-clean:
-	docker system prune -f
-	docker volume prune -f
-
-# Utility commands
-health:
-	docker --context $(NAS_CTX) exec duplexer /app/health_check.sh
-
-backup-logs:
-	docker --context $(NAS_CTX) exec duplexer /app/logrotate.sh
-
-status:
-	docker --context $(NAS_CTX) ps | grep duplexer
-	docker --context $(NAS_CTX) exec duplexer /app/health_check.sh
-
-.PHONY: build-local build-remote up down logs restart dev-setup dev-build dev-up dev-down dev-logs dev-shell test clean health backup-logs status
+# Same, inside a container, for hosts without those tools.
+test-docker:
+	docker run --rm -v "$(CURDIR)":/work:ro -w /work debian:trixie-slim bash -c '\
+	  apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+	    make shellcheck qpdf poppler-utils python3 file procps >/dev/null && make test'
