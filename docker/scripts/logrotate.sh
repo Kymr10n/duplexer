@@ -1,46 +1,19 @@
 #!/bin/bash
-# Log rotation script for Duplexer
-
+# Rotate $LOGFILE once it exceeds LOG_MAX_SIZE bytes, keeping LOG_MAX_FILES old copies.
 set -euo pipefail
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
 
-LOGFILE="${LOGFILE:-/logs/duplexer.log}"
-LOG_MAX_SIZE="${LOG_MAX_SIZE:-104857600}"  # 100MB in bytes
+LOG_MAX_SIZE="${LOG_MAX_SIZE:-104857600}" # 100 MB
 LOG_MAX_FILES="${LOG_MAX_FILES:-5}"
 
-# Check if log file exists and needs rotation
-if [[ ! -f "$LOGFILE" ]]; then
-    exit 0
-fi
+[[ -f "$LOGFILE" ]] || exit 0
+size=$(stat -c %s "$LOGFILE")
+((size >= LOG_MAX_SIZE)) || exit 0
 
-# Get current log file size
-current_size=$(stat -f --format="%s" "$LOGFILE" 2>/dev/null || stat -c %s "$LOGFILE")
-
-# Check if rotation is needed
-if [[ $current_size -lt $LOG_MAX_SIZE ]]; then
-    exit 0
-fi
-
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] [logrotate] Rotating log file (size: ${current_size} bytes)"
-
-# Rotate existing log files
-for ((i=LOG_MAX_FILES-1; i>=1; i--)); do
-    if [[ -f "${LOGFILE}.${i}" ]]; then
-        mv "${LOGFILE}.${i}" "${LOGFILE}.$((i+1))"
-    fi
+rm -f "$LOGFILE.$LOG_MAX_FILES"
+for ((i = LOG_MAX_FILES - 1; i >= 1; i--)); do
+  [[ -f "$LOGFILE.$i" ]] && mv "$LOGFILE.$i" "$LOGFILE.$((i + 1))"
 done
-
-# Move current log to .1
-mv "$LOGFILE" "${LOGFILE}.1"
-
-# Create new log file
-touch "$LOGFILE"
-chmod 644 "$LOGFILE"
-
-# Remove old log files beyond max count
-for ((i=LOG_MAX_FILES+1; i<=20; i++)); do
-    if [[ -f "${LOGFILE}.${i}" ]]; then
-        rm -f "${LOGFILE}.${i}"
-    fi
-done
-
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] [logrotate] Log rotation completed" >> "$LOGFILE"
+mv "$LOGFILE" "$LOGFILE.1"
+log INFO "log rotated, previous file was $size bytes"
