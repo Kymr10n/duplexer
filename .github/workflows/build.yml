@@ -16,8 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck qpdf poppler-utils
-      - run: make test
+      # Runs shellcheck and the merge test in a Debian container, the same base as the image.
+      - run: make test-docker
 
   build:
     needs: test
