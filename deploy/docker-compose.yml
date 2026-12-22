@@ -3,25 +3,11 @@ services:
     container_name: ${CONTAINER_NAME:-duplexer}
     image: ${IMAGE_NAME:-duplexer:latest}
     restart: unless-stopped
-    environment:
-      - INBOX=/duplex-inbox
-      - OUTBOX=/paperless-consume
-      - LOGFILE=/logs/duplexer.log
-      - BACKUP_DIR=/logs/backup
-      - LOG_LEVEL=INFO
     volumes:
-      - ${INBOX_PATH:-/volume1/services/duplexer/inbox}:/duplex-inbox:rw
-      - ${CONSUME_PATH:-/volume1/services/paperless/consume}:/paperless-consume:rw
-      - ${LOGS_PATH:-/volume1/services/duplexer/logs}:/logs:rw
-    healthcheck:
-      test: ["CMD", "/app/health_check.sh"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
-    networks:
-      - duplexer-net
-
-networks:
-  duplexer-net:
-    driver: bridge
+      - ${INBOX_PATH:?set INBOX_PATH in .env}:/duplex-inbox
+      - ${CONSUME_PATH:?set CONSUME_PATH in .env}:/paperless-consume
+      - ${LOGS_PATH:?set LOGS_PATH in .env}:/logs
+    # Optional settings, see README:
+    # environment:
+    #   EVEN_REVERSED: "false"   # even stack was scanned first page first
+    #   BACKUP_KEEP_DAYS: "0"    # keep no copies of the originals

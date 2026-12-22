@@ -1,30 +1,17 @@
-# Docker Compose for local development and testing
-version: "3.9"
-
+# Local development: build the image and run it against ./test-inbox, ./test-outbox, ./test-logs.
+# The paperless stack is optional and consumes from ./test-outbox.
 services:
   duplexer:
-    build: 
-      context: ./docker
-      dockerfile: Dockerfile
+    build: ./docker
     container_name: duplexer-dev
-    environment:
-      - INBOX=/duplex-inbox
-      - OUTBOX=/paperless-consume
-      - LOGFILE=/logs/duplexer.log
-      - LOG_LEVEL=DEBUG
-    volumes:
-      - ./test-inbox:/duplex-inbox:rw
-      - ./test-outbox:/paperless-consume:rw
-      - ./test-logs:/logs:rw
     restart: unless-stopped
-    healthcheck:
-      test: ["/app/health_check.sh"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
+    volumes:
+      - ./test-inbox:/duplex-inbox
+      - ./test-outbox:/paperless-consume
+      - ./test-logs:/logs
+    environment:
+      INOTIFY_TIMEOUT: "10"
 
-  # Optional: Local Paperless-NGX for testing
   paperless:
     image: ghcr.io/paperless-ngx/paperless-ngx:latest
     container_name: paperless-dev
@@ -38,7 +25,7 @@ services:
     volumes:
       - paperless_data:/usr/src/paperless/data
       - paperless_media:/usr/src/paperless/media
-      - ./test-outbox:/usr/src/paperless/consume:ro
+      - ./test-outbox:/usr/src/paperless/consume
     environment:
       PAPERLESS_REDIS: redis://redis:6379
       PAPERLESS_TIKA_ENABLED: 1
