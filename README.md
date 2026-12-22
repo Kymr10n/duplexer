@@ -1,221 +1,137 @@
 # Duplexer
 
 <div align="center">
-  <img src="logo.png" alt="Duplexer Logo" width="200"/>
+  <img src="logo.png" alt="Duplexer logo" width="200"/>
 </div>
 
-**Automatic PDF Duplex Scanning Assistant**
+**Merges odd/even PDF scans into one duplex document, for scanners without a duplex unit.**
 
-Duplexer is a containerized service that automatically merges dual-sided (duplex) PDF scans that were created by scanning odd and even pages separately. Perfect for home offices and document management workflows.
+Scan the odd pages as one PDF, flip the stack, scan the even pages as another, and drop both into a
+watched folder. Duplexer interleaves them in the right order and delivers the result to the
+[Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) consume folder (or any folder).
 
-## 🎯 Problem Solved
+```
+inbox/scan1.pdf  (pages 1,3,5,7)  ─┐
+                                   ├─►  consume/duplex_20241028_143022.pdf  (pages 1..8)
+inbox/scan2.pdf  (pages 8,6,4,2)  ─┘
+```
 
-When scanning double-sided documents on scanners without automatic duplex capability:
-1. You scan all odd pages (1, 3, 5, 7...) as one PDF
-2. Flip the paper stack and scan all even pages (2, 4, 6, 8...) as another PDF
-3. Manually merge and reorder these files
+- Watches the inbox with inotify, and polls every minute for network mounts that do not emit events.
+- Waits for files that are still being copied in before touching them.
+- Never deletes anything except the pair it has merged successfully. Anything it cannot handle stays in
+  the inbox and is reported once in the log.
+- Keeps copies of the originals for 30 days (configurable).
+- Small image (qpdf, no JVM), runs as an unprivileged user with no network.
 
-Duplexer automates this tedious process!
+## How pairing works
 
-## ✨ Features
+1. The inbox must contain exactly two PDFs. One file waits for its partner; three or more are refused
+   until you remove the extras.
+2. The older file is taken as the odd pages, unless a filename contains `odd` or `even`.
+3. The odd file must have as many pages as the even file, or exactly one more. Anything else is
+   refused as "not a duplex pair".
+4. The even file is reversed (last scanned page first), then the two are interleaved.
+   Set `EVEN_REVERSED=false` if you re-feed the even stack so it scans in forward order.
 
-- **Real-time monitoring** of inbox folder for new PDF files
-- **Automatic merging** of odd/even page PDFs with proper ordering
-- **Integration** with Paperless-NGX document management
-- **Robust error handling** and logging
-- **Docker containerized** for easy deployment
-- **NAS-ready** deployment configuration
+Hidden files such as macOS `._scan.pdf` resource forks are ignored.
 
-## 🚀 Quick Start
+## Quick start
 
-### Prerequisites
-
-- Docker and Docker Compose
-- SSH access to your NAS
-- Access to target directories (NAS volumes or local folders)
-
-### 1. Initial Setup
+### On any Docker host
 
 ```bash
-git clone https://github.com/Kymr10n/duplexer.git
-cd duplexer
-./setup.sh
+docker run -d --name duplexer --restart unless-stopped \
+  --user "$(id -u):$(id -g)" --network none --read-only --tmpfs /tmp --cap-drop ALL \
+  -v /path/to/inbox:/duplex-inbox \
+  -v /path/to/paperless/consume:/paperless-consume \
+  -v /path/to/duplexer/logs:/logs \
+  ghcr.io/kymr10n/duplexer:latest
 ```
 
-The setup script will:
-- Create a `.env` configuration file from template
-- Check prerequisites and connectivity
-- Create necessary directories on your NAS
-- Guide you through configuration
-
-### 2. Configure Environment
-
-Edit `.env` file with your NAS details:
+### On a NAS via a Docker context
 
 ```bash
-# Your NAS configuration
-NAS_HOST=your_username@your_nas_hostname
-DOCKER_CONTEXT=your_docker_context_name
-NAS_DUPLEXER_PATH=/volume1/services/duplexer
-NAS_PAPERLESS_PATH=/volume1/services/paperless
-```
-
-### 3. Deploy
-
-```bash
-# Build and deploy
-make build-remote
-make up
-
-# Check status
-make status
-```
-
-## 📖 Usage
-
-1. **Scan odd pages** - save as any PDF name (e.g., `scan1.pdf`)
-2. **Scan even pages** - save as any PDF name (e.g., `scan2.pdf`)
-3. **Drop both files** into the monitored inbox folder
-4. **Wait for processing** - merged file appears in Paperless consume folder
-5. **Check logs** if needed: `make logs`
-
-### File Processing Flow
-
-```
-Inbox: scan1.pdf (odd pages: 1,3,5,7)
-       scan2.pdf (even pages: 8,6,4,2)
-              ↓
-       [Duplexer Processing]
-              ↓
-Output: duplex_20241028_143022.pdf (pages: 1,2,3,4,5,6,7,8)
-```
-
-## 🔧 Configuration
-
-### Environment Variables
-
-Duplexer uses a `.env` file for configuration (not synced with git):
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `NAS_HOST` | `ugadmin@***REMOVED***` | SSH connection to NAS |
-| `DOCKER_CONTEXT` | `***REMOVED***` | Docker context name |
-| `NAS_DUPLEXER_PATH` | `/volume1/services/duplexer` | Base path on NAS |
-| `NAS_PAPERLESS_PATH` | `/volume1/services/paperless` | Paperless path on NAS |
-| `INBOX_PATH` | `${NAS_DUPLEXER_PATH}/inbox` | Directory to monitor for PDFs |
-| `CONSUME_PATH` | `${NAS_PAPERLESS_PATH}/consume` | Output directory for merged PDFs |
-| `LOGS_PATH` | `${NAS_DUPLEXER_PATH}/logs` | Log file location |
-
-### Container Environment
-
-The following environment variables are available inside the container:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `INBOX` | `/duplex-inbox` | Directory to monitor for PDF files |
-| `OUTBOX` | `/paperless-consume` | Output directory for merged PDFs |
-| `LOGFILE` | `/logs/duplexer.log` | Log file location |
-| `BACKUP_DIR` | `/logs/backup` | Backup directory for original files |
-| `LOG_LEVEL` | `INFO` | Logging level (DEBUG, INFO, WARN, ERROR) |
-
-### Docker Volumes
-
-Volume mappings are configured automatically from your `.env` file:
-
-- **Inbox**: `${INBOX_PATH}:/duplex-inbox` - Where you drop PDF files to be processed
-- **Outbox**: `${CONSUME_PATH}:/paperless-consume` - Where merged PDFs are delivered
-- **Logs**: `${LOGS_PATH}:/logs` - Persistent logging for monitoring and debugging
-
-## 📊 Monitoring
-
-### Check Status
-```bash
-# View real-time logs
+git clone https://github.com/Kymr10n/duplexer.git && cd duplexer
+./setup.sh                  # creates .env, creates the NAS directories, validates SSH and Docker access
+make build-remote up        # build the image on the NAS and start it
 make logs
-
-# Check container status
-docker ps | grep duplexer
-
-# Manual processing trigger
-docker exec duplexer /app/merge_once.sh
 ```
 
-### Log Format
-```
-[2024-10-28 14:30:22] [watch] duplexer watcher started, monitoring /duplex-inbox
-[2024-10-28 14:31:15] processing pair:
-[2024-10-28 14:31:15]   odd-pages file:   /duplex-inbox/scan1.pdf
-[2024-10-28 14:31:15]   even-pages file:  /duplex-inbox/scan2.pdf
-[2024-10-28 14:31:15]   target output:    /paperless-consume/duplex_20241028_143115.pdf
-[2024-10-28 14:31:17] merged file delivered to paperless consume
-[2024-10-28 14:31:17] source pdfs removed, pair complete
-```
+`.env` is read by the Makefile and the helper scripts only, never by the container:
 
-## 🛠️ Development
+| Variable | Purpose |
+|----------|---------|
+| `NAS_HOST` | SSH target, e.g. `admin@nas.local` |
+| `DOCKER_CONTEXT` | Docker context pointing at the NAS (`docker context create nas --docker host=ssh://$NAS_HOST`) |
+| `INBOX_PATH`, `CONSUME_PATH`, `LOGS_PATH` | Directories on the NAS mounted into the container |
+| `USER_ID`, `GROUP_ID` | Owner of those directories; the container runs with this id |
+| `IMAGE_NAME`, `CONTAINER_NAME` | Defaults `duplexer:latest` and `duplexer` |
 
-### Local Development
+## Configuration
+
+Environment variables of the container, all optional. Set them under `environment:` in
+[deploy/docker-compose.yml](deploy/docker-compose.yml).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `INBOX` | `/duplex-inbox` | Watched directory |
+| `OUTBOX` | `/paperless-consume` | Where merged PDFs are written |
+| `LOGFILE` | `/logs/duplexer.log` | Log file (also written to the container log) |
+| `BACKUP_DIR` | `/logs/backup` | Copies of the originals |
+| `BACKUP_KEEP_DAYS` | `30` | Days to keep those copies; `0` disables backups |
+| `EVEN_REVERSED` | `true` | Even stack was scanned last page first |
+| `SETTLE_SECONDS` | `3` | Wait used to detect files that are still being written |
+| `INOTIFY_TIMEOUT` | `60` | Seconds between forced inbox checks |
+| `HEARTBEAT_INTERVAL` | `300` | Seconds between "still alive" log lines |
+| `MAX_LOG_AGE` | `3600` | Health check fails if the log is older than this (seconds) |
+| `LOG_MAX_SIZE`, `LOG_MAX_FILES` | `100 MB`, `5` | Rotation of `LOGFILE` |
+
+## Monitoring
+
 ```bash
-# Build image locally
-make build-local
-
-# Run with local volumes for testing
-docker run -v $(pwd)/test-inbox:/duplex-inbox \
-           -v $(pwd)/test-output:/paperless-consume \
-           -v $(pwd)/logs:/logs \
-           duplexer:latest
+make logs          # follow the container log
+make status        # container state
+make health        # run the health check
+scripts/monitor.sh # refreshing dashboard: status, inbox listing, last log lines
 ```
 
-### Makefile Commands
-- `make build-local` - Build Docker image locally
-- `make build-remote` - Build on remote NAS context
-- `make up` - Deploy to remote NAS
-- `make down` - Stop remote deployment
-- `make logs` - View container logs
+Log example:
 
-## 🐛 Troubleshooting
+```
+[2024-10-28 14:30:22] [INFO] watcher started, monitoring /duplex-inbox (heartbeat 300s, poll 60s)
+[2024-10-28 14:31:15] [INFO] one PDF in inbox, waiting for its partner: /duplex-inbox/scan1.pdf
+[2024-10-28 14:31:52] [INFO] merging odd=/duplex-inbox/scan1.pdf (4 pages) even=/duplex-inbox/scan2.pdf (4 pages) -> /paperless-consume/duplex_20241028_143152.pdf
+[2024-10-28 14:31:52] [INFO] done: /paperless-consume/duplex_20241028_143152.pdf (8 pages)
+```
 
-### Common Issues
+## Troubleshooting
 
-**No files being processed:**
-- Check inbox permissions: `ls -la /your/scan/inbox`
-- Verify container is running: `docker ps`
-- Check logs for errors: `make logs`
+| Symptom | Check |
+|---------|-------|
+| Nothing happens | `make logs`. Is the container healthy? Are both files `.pdf` and not hidden? |
+| "waiting for its partner" | Only one PDF is in the inbox. Add the second scan. |
+| "expected 2" | More than two PDFs. Remove the extras. |
+| "not a duplex pair" | Page counts do not fit. The odd file needs the same count or one more. If the files were assigned the wrong way round, rename them `*odd*.pdf` and `*even*.pdf`. |
+| "damaged or encrypted PDF" | Open the file locally; re-scan or remove it. |
+| Permission denied in the log | `USER_ID`/`GROUP_ID` in `.env` must match the owner of the mounted directories. |
+| Pages in the wrong order | The even stack was scanned forward: set `EVEN_REVERSED=false`. |
 
-**PDFs not merging correctly:**
-- Ensure files are valid PDFs: `file /path/to/file.pdf`
-- Check available disk space in container
-- Verify pdftk installation: `docker exec duplexer pdftk --version`
+Manual run inside the container: `docker exec duplexer /app/merge_once.sh`.
 
-**Files stuck in inbox:**
-- Only processes when exactly 2 PDFs are present
-- Remove extra files or add missing pair
-- Check file permissions and ownership
+## Development
 
-### Manual Recovery
 ```bash
-# Access container shell
-docker exec -it duplexer bash
-
-# Manual merge execution
-/app/merge_once.sh
-
-# Check PDF validity
-pdftk input.pdf dump_data
+make test           # shellcheck + test/test_merge.sh (needs shellcheck, qpdf, pdftotext, python3)
+make test-docker    # the same inside a Debian container
+make dev-up         # build and run against ./test-inbox, ./test-outbox, ./test-logs
+python3 test/make_pdf.py test-inbox/odd.pdf  "Page 1" "Page 3"     # fixtures without a scanner
+python3 test/make_pdf.py test-inbox/even.pdf "Page 4" "Page 2"
 ```
 
-## 🤝 Contributing
+[docker-compose.dev.yml](docker-compose.dev.yml) also contains an optional Paperless-ngx stack that
+consumes from `./test-outbox`. CI runs `make test`, builds a multi-arch image, scans it with Trivy
+and publishes it to `ghcr.io/kymr10n/duplexer`.
 
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature-name`
-3. Make your changes and test
-4. Submit a pull request
+## License
 
-## 📄 License
-
-MIT License - see LICENSE file for details
-
-## 🙏 Acknowledgments
-
-- Built with [pdftk](https://www.pdflabs.com/tools/pdftk-the-pdf-toolkit/) for PDF manipulation
-- Designed for [Paperless-NGX](https://github.com/paperless-ngx/paperless-ngx) integration
-- Optimized for Synology NAS deployment
+MIT, see [LICENSE](LICENSE).
