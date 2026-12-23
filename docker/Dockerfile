@@ -6,6 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     file \
     procps \
     python3 \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Match the owner of the mounted directories, see USER_ID/GROUP_ID in .env
