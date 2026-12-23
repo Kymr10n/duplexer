@@ -26,6 +26,7 @@ PENDING_DIR = env("PENDING_DIR", "/logs/pending")
 PORT = int(env("WEBHOOK_PORT", "8083"))
 ACTIONS = {"/approve": "approve", "/reject": "reject"}
 COLORS = {"approve": "#2e7d32", "reject": "#c62828"}
+DONE = {"approve": "Approved", "reject": "Rejected"}
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -100,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
         result = subprocess.run([RESOLVE, action, token, "email link"], capture_output=True, text=True, timeout=120)
         if result.returncode == 0:
             done = "delivered to Paperless" if action == "approve" else "kept out of Paperless, see the rejected folder"
-            return self.page(200, f"{action.title()}d", f"The document was {done}.", color=COLORS[action])
+            return self.page(200, DONE[action], f"The document was {done}.", color=COLORS[action])
         if result.returncode == 2:
             return self.page(404, "Nothing to do", "This document was already approved or rejected.")
         log("ERROR", f"webhook: resolve.sh {action} failed ({result.returncode}): {result.stderr.strip()}")

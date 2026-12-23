@@ -102,8 +102,15 @@ class WebhookTest(unittest.TestCase):
     def test_post_runs_resolve(self):
         status, data, _ = self.request("POST", "/approve", urlencode({"token": KNOWN}))
         self.assertEqual(status, 200)
+        self.assertIn("<h1>Approved</h1>", data)
         self.assertIn("delivered to Paperless", data)
         self.assertEqual(self.calls(), [f"approve {KNOWN} email link"])
+
+    def test_post_reject_runs_resolve(self):
+        status, data, _ = self.request("POST", "/reject", urlencode({"token": KNOWN}))
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Rejected</h1>", data)
+        self.assertEqual(self.calls(), [f"reject {KNOWN} email link"])
 
     def test_post_reject_unknown_token(self):
         status, _, _ = self.request("POST", "/reject", urlencode({"token": UNKNOWN}))
