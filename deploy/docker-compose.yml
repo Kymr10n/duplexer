@@ -4,7 +4,8 @@ services:
     image: ${IMAGE_NAME:-duplexer:latest}
     restart: unless-stopped
     user: "${USER_ID:-1000}:${GROUP_ID:-1000}"
-    network_mode: none
+    networks:
+      - duplexer
     read_only: true
     tmpfs:
       - /tmp
@@ -24,3 +25,7 @@ services:
     # environment:
     #   EVEN_REVERSED: "false"   # even stack was scanned first page first
     #   BACKUP_KEEP_DAYS: "0"    # keep no copies of the originals
+
+networks:
+  duplexer:
+    internal: true # no network access; docker-compose.approval.yml adds the reverse proxy network

@@ -21,5 +21,11 @@ for d in "$INBOX_PATH" "$CONSUME_PATH" "$LOGS_PATH"; do
   check "directory $d on NAS" ssh "$NAS_HOST" "test -d '$d'"
 done
 
+if [[ -n "${APPROVAL_EMAIL:-}" ]]; then
+  load_env SMTP_HOST SMTP_USER SMTP_PASSWORD_FILE WEBHOOK_EXTERNAL_URL
+  check "password file $SMTP_PASSWORD_FILE on NAS" ssh "$NAS_HOST" "test -s '$SMTP_PASSWORD_FILE'"
+  check "proxy network ${PROXY_NETWORK:-npm_default}" docker --context "$DOCKER_CONTEXT" network inspect "${PROXY_NETWORK:-npm_default}"
+fi
+
 ((fail == 0)) && echo "Ready: make build-remote up"
 exit $fail

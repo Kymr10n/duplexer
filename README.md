@@ -21,7 +21,8 @@ inbox/scan2.pdf  (pages 8,6,4,2)  ─┘
 - Never deletes anything except the pair it has merged successfully. Anything it cannot handle stays in
   the inbox and is reported once in the log.
 - Keeps copies of the originals for 30 days (configurable).
-- Small image (qpdf, no JVM), runs as an unprivileged user with no network.
+- Optional approval step: the merged PDF is mailed to you and delivered only after you confirm.
+- Small image (qpdf, no JVM), runs as an unprivileged user; no network unless approval mail is on.
 
 ## How pairing works
 
@@ -66,6 +67,7 @@ make logs
 | `INBOX_PATH`, `CONSUME_PATH`, `LOGS_PATH` | Directories on the NAS mounted into the container |
 | `USER_ID`, `GROUP_ID` | Owner of those directories; the container runs with this id |
 | `IMAGE_NAME`, `CONTAINER_NAME` | Defaults `duplexer:latest` and `duplexer` |
+| `APPROVAL_EMAIL`, `SMTP_*`, `WEBHOOK_EXTERNAL_URL` | See [Approval by email](#approval-by-email) |
 
 ## Configuration
 
@@ -86,6 +88,41 @@ Environment variables of the container, all optional. Set them under `environmen
 | `MAX_LOG_AGE` | `3600` | Health check fails if the log is older than this (seconds) |
 | `LOG_MAX_SIZE`, `LOG_MAX_FILES` | `100 MB`, `5` | Rotation of `LOGFILE` |
 
+## Approval by email
+
+Set `APPROVAL_EMAIL` and every merge is held back instead of delivered:
+
+```
+merge ─► logs/pending/<token>_duplex_….pdf ─► mail with the PDF attached, Approve and Reject links
+            │
+            ├─ Approve (link, or an empty file APPROVE_<token> in the pending folder) ─► consume/duplex_….pdf
+            ├─ Reject  (link, or REJECT_<token>)                                        ─► logs/rejected/
+            └─ no answer within APPROVAL_TIMEOUT_HOURS                                  ─► consume/duplex_….pdf
+```
+
+Each link opens a page with one confirmation button. Opening the link does nothing, so mail
+scanners and link previews cannot approve or reject for you. Tokens are 128 random bits.
+If the mail cannot be sent, the document is delivered right away and one error is logged, so a
+broken mail setup never holds scans back.
+
+With `.env` filled in, `make up` adds [deploy/docker-compose.approval.yml](deploy/docker-compose.approval.yml):
+the container joins the reverse proxy network (default `npm_default`) and mounts the password
+file. No port is published. Point a proxy host (Nginx Proxy Manager: forward hostname `duplexer`,
+port `8083`, scheme `http`, with "Force SSL" and "Block common exploits") at the public name you put
+in `WEBHOOK_EXTERNAL_URL`.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `APPROVAL_EMAIL` | unset | Recipient; empty switches the whole feature off |
+| `SMTP_HOST`, `SMTP_PORT` | `587` | Mail server; port 465 uses TLS from the start, anything else STARTTLS |
+| `SMTP_USER`, `SMTP_FROM` | from = user | Login and sender |
+| `SMTP_PASSWORD_FILE` | `/run/secrets/smtp_password` | File with the password; `SMTP_PASSWORD` works too, but shows in `docker inspect` |
+| `WEBHOOK_EXTERNAL_URL` | unset | Public HTTPS address the links point to |
+| `APPROVAL_TIMEOUT_HOURS` | `24` | Unanswered merges are delivered after this; `0` waits forever |
+| `APPROVAL_ATTACH_MAX_MB` | `15` | Larger PDFs are not attached, the mail says where to find them |
+| `WEBHOOK_PORT` | `8083` | Port of the confirmation pages inside the container |
+| `PENDING_DIR`, `REJECTED_DIR` | `/logs/pending`, `/logs/rejected` | Where held and rejected documents live |
+
 ## Monitoring
 
 ```bash
@@ -98,7 +135,7 @@ scripts/monitor.sh # refreshing dashboard: status, inbox listing, last log lines
 Log example:
 
 ```
-[2024-10-28 14:30:22] [INFO] watcher started, monitoring /duplex-inbox (heartbeat 300s, poll 60s)
+[2024-10-28 14:30:22] [INFO] watcher started, monitoring /duplex-inbox (direct delivery, heartbeat 300s, poll 60s)
 [2024-10-28 14:31:15] [INFO] one PDF in inbox, waiting for its partner: /duplex-inbox/scan1.pdf
 [2024-10-28 14:31:52] [INFO] merging odd=/duplex-inbox/scan1.pdf (4 pages) even=/duplex-inbox/scan2.pdf (4 pages) -> /paperless-consume/duplex_20241028_143152.pdf
 [2024-10-28 14:31:52] [INFO] done: /paperless-consume/duplex_20241028_143152.pdf (8 pages)
@@ -115,13 +152,17 @@ Log example:
 | "damaged or encrypted PDF" | Open the file locally; re-scan or remove it. |
 | Permission denied in the log | `USER_ID`/`GROUP_ID` in `.env` must match the owner of the mounted directories. |
 | Pages in the wrong order | The even stack was scanned forward: set `EVEN_REVERSED=false`. |
+| "held for approval" but no mail | The log line after it names the reason (`mail not configured: … missing`, login refused, …). The document was delivered anyway. |
+| "webhook server does not answer" | Health check failure; Docker restarts the container. Check the log for a Python traceback. |
+| Link says "Nothing to do" | The document was already approved, rejected or delivered after the timeout. |
 
-Manual run inside the container: `docker exec duplexer /app/merge_once.sh`.
+Manual run inside the container: `docker exec duplexer /app/merge_once.sh`. Resolve a held document
+without the link: `docker exec duplexer /app/resolve.sh approve <token>` (or `reject`).
 
 ## Development
 
 ```bash
-make test           # shellcheck + test/test_merge.sh (needs shellcheck, qpdf, pdftotext, python3)
+make test           # shellcheck, Python unit tests, test/test_merge.sh (needs shellcheck, qpdf, pdftotext, python3)
 make test-docker    # the same inside a Debian container
 make dev-up         # build and run against ./test-inbox, ./test-outbox, ./test-logs
 python3 test/make_pdf.py test-inbox/odd.pdf  "Page 1" "Page 3"     # fixtures without a scanner

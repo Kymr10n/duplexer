@@ -1,0 +1,24 @@
+# Approval by mail, see README. `make up` adds this file when APPROVAL_EMAIL is set in .env:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.approval.yml up -d
+# The container joins the reverse proxy network so the proxy can reach the webhook on port 8083
+# and the container can reach the mail server. Nothing is published on the host.
+services:
+  duplexer:
+    environment:
+      APPROVAL_EMAIL: ${APPROVAL_EMAIL:?set APPROVAL_EMAIL in .env}
+      APPROVAL_TIMEOUT_HOURS: ${APPROVAL_TIMEOUT_HOURS:-24}
+      SMTP_HOST: ${SMTP_HOST:?set SMTP_HOST in .env}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:?set SMTP_USER in .env}
+      SMTP_FROM: ${SMTP_FROM:-}
+      WEBHOOK_EXTERNAL_URL: ${WEBHOOK_EXTERNAL_URL:?set WEBHOOK_EXTERNAL_URL in .env}
+    volumes:
+      - ${SMTP_PASSWORD_FILE:?set SMTP_PASSWORD_FILE in .env}:/run/secrets/smtp_password:ro
+    networks:
+      - duplexer
+      - proxy
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-npm_default}

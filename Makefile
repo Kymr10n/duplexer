@@ -13,6 +13,9 @@ TMPDIR ?= /tmp
 BUILD_ARGS = --build-arg UID=$(USER_ID) --build-arg GID=$(GROUP_ID) -t $(IMAGE_NAME) ./docker
 REMOTE = docker --context $(DOCKER_CONTEXT)
 COMPOSE = $(REMOTE) compose --env-file .env -f deploy/docker-compose.yml
+ifneq ($(APPROVAL_EMAIL),)
+    COMPOSE += -f deploy/docker-compose.approval.yml
+endif
 DEV_COMPOSE = docker compose -f docker-compose.dev.yml
 SCRIPTS = $(wildcard docker/scripts/*.sh scripts/*.sh test/*.sh *.sh)
 

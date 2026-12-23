@@ -20,6 +20,10 @@ services:
       - ./test-logs:/logs
     environment:
       INOTIFY_TIMEOUT: "10"
+      # Approval by mail needs a network: drop network_mode above and add SMTP_* and
+      # WEBHOOK_EXTERNAL_URL, see README. Without a mail server use a dry run:
+      # APPROVAL_EMAIL: you@example.org
+      # NOTIFY_DRY_RUN: /logs
 
   paperless:
     image: ghcr.io/paperless-ngx/paperless-ngx:latest
