@@ -9,6 +9,8 @@ source "$(dirname "$0")/lib.sh"
 BACKUP_KEEP_DAYS="${BACKUP_KEEP_DAYS:-30}" # days to keep copies of the originals, 0 disables
 EVEN_REVERSED="${EVEN_REVERSED:-true}"     # even stack was scanned last page first
 SETTLE_SECONDS="${SETTLE_SECONDS:-3}"      # wait to detect files that are still being written
+NOTIFY="${NOTIFY:-$(dirname "$0")/notify.py}" # sends the approval mail, see lib.sh
+RESOLVE="$(dirname "$0")/resolve.sh"
 
 # One merge at a time: the watcher and a manual `docker exec` may overlap.
 exec 9>"$STATE_DIR/duplexer-merge.lock"
@@ -102,7 +104,25 @@ even_range=1-z
 qpdf --collate --empty --pages "$ODD" 1-z "$EVEN" "$even_range" -- "$TMP_OUT"
 qpdf --check --warning-exit-0 "$TMP_OUT" >/dev/null
 
-mv "$TMP_OUT" "$OUT"
+DEST="$OUT"
+if approval_enabled; then
+  # Hold the result in PENDING_DIR until someone approves it; resolve.sh moves it on.
+  token=$(new_token)
+  mkdir -p "$PENDING_DIR"
+  DEST="$PENDING_DIR/${token}_$(basename "$OUT")"
+fi
+mv "$TMP_OUT" "$DEST"
 rm -f "$ODD" "$EVEN"
 log_reset inbox
-log INFO "done: $OUT ($((n_odd + n_even)) pages)"
+
+if ! approval_enabled; then
+  log INFO "done: $OUT ($((n_odd + n_even)) pages)"
+  exit 0
+fi
+log INFO "held for approval: $DEST ($((n_odd + n_even)) pages)"
+if "$NOTIFY" approval "$DEST" "$token" "$((n_odd + n_even))" "$(basename "$ODD")" "$(basename "$EVEN")"; then
+  log_reset mail
+else
+  log_once mail ERROR "approval mail failed, delivering without approval until mail works again"
+  "$RESOLVE" approve "$token" "mail failed"
+fi

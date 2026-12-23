@@ -4,12 +4,14 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MERGE="$HERE/../docker/scripts/merge_once.sh"
+RESOLVE="$HERE/../docker/scripts/resolve.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 export INBOX="$WORK/inbox" OUTBOX="$WORK/outbox" LOGFILE="$WORK/duplexer.log"
 export BACKUP_DIR="$WORK/backup" STATE_DIR="$WORK/state" SETTLE_SECONDS=0
-mkdir -p "$INBOX" "$OUTBOX" "$STATE_DIR"
+export PENDING_DIR="$WORK/pending" REJECTED_DIR="$WORK/rejected"
+mkdir -p "$INBOX" "$OUTBOX" "$STATE_DIR" "$PENDING_DIR" "$REJECTED_DIR"
 
 pdf() { # pdf FILE LABEL...  Create a PDF in the inbox with one page per label.
   local file="$INBOX/$1"
@@ -19,7 +21,19 @@ pdf() { # pdf FILE LABEL...  Create a PDF in the inbox with one page per label.
 page_text() { pdftotext "$1" - | tr -d '\f' | grep -v '^$' | paste -sd,; }
 inbox_count() { find "$INBOX" -name '*.pdf' | wc -l; }
 outbox_count() { find "$OUTBOX" -name 'duplex_*.pdf' | wc -l; }
-reset() { rm -f "$INBOX"/* "$OUTBOX"/* "$STATE_DIR"/*; }
+pending_count() { find "$PENDING_DIR" -name '*.pdf' | wc -l; }
+rejected_count() { find "$REJECTED_DIR" -name '*.pdf' | wc -l; }
+pending_token() { local f; f=$(find "$PENDING_DIR" -name '*.pdf' | head -n1); f=${f##*/}; echo "${f%%_*}"; }
+reset() { # Empty every work directory, hidden files included, and the log.
+  find "$INBOX" "$OUTBOX" "$STATE_DIR" "$PENDING_DIR" "$REJECTED_DIR" -mindepth 1 -delete
+  : >"$LOGFILE"
+}
+hold() { # hold  Merge a 4 page pair with the approval gate on and a notifier that does nothing.
+  pdf scan1.pdf "Page 1" "Page 3"
+  sleep 0.01
+  pdf scan2.pdf "Page 4" "Page 2"
+  APPROVAL_EMAIL=me@example.org NOTIFY=true "$MERGE"
+}
 
 fail=0
 check() { # check DESCRIPTION EXPECTED ACTUAL
@@ -108,6 +122,67 @@ rm -rf "$BACKUP_DIR"
 BACKUP_KEEP_DAYS=0 "$MERGE"
 check "merged" 1 "$(outbox_count)"
 check "no backup dir" no "$([[ -d $BACKUP_DIR ]] && echo yes || echo no)"
+reset
+
+echo "# approval gate holds the merge"
+hold
+check "nothing delivered" 0 "$(outbox_count)"
+check "one pending file" 1 "$(pending_count)"
+check "inbox emptied" 0 "$(inbox_count)"
+check "hold logged" 1 "$(grep -c 'held for approval' "$LOGFILE")"
+token=$(pending_token)
+check "token is 32 hex chars" yes "$([[ $token =~ ^[0-9a-f]{32}$ ]] && echo yes || echo no)"
+
+echo "# approve delivers it under its plain name"
+"$RESOLVE" approve "$token" test
+check "delivered" 1 "$(outbox_count)"
+check "pending empty" 0 "$(pending_count)"
+check "plain name" yes "$([[ $(basename "$OUTBOX"/duplex_*.pdf) =~ ^duplex_[0-9]{8}_[0-9]{6}\.pdf$ ]] && echo yes || echo no)"
+check "page order" "Page 1,Page 2,Page 3,Page 4" "$(page_text "$OUTBOX"/duplex_*.pdf)"
+check "no temp file left" 0 "$(find "$OUTBOX" -name '.*' | wc -l)"
+rc=0; "$RESOLVE" approve "$token" test >/dev/null || rc=$?
+check "second approve reports unknown token" 2 "$rc"
+rc=0; "$RESOLVE" approve not-a-token >/dev/null || rc=$?
+check "malformed token refused" 1 "$rc"
+reset
+
+echo "# reject moves it aside"
+hold
+"$RESOLVE" reject "$(pending_token)" test
+check "nothing delivered" 0 "$(outbox_count)"
+check "rejected" 1 "$(rejected_count)"
+check "pending empty" 0 "$(pending_count)"
+reset
+
+echo "# marker files on the share are honoured by the sweep"
+hold
+touch "$PENDING_DIR/APPROVE_$(pending_token)" "$PENDING_DIR/REJECT_0123456789abcdef0123456789abcdef"
+"$RESOLVE" sweep
+check "delivered" 1 "$(outbox_count)"
+check "markers removed" 0 "$(find "$PENDING_DIR" -name '*_*' ! -name '*.pdf' | wc -l)"
+reset
+
+echo "# unanswered merges are delivered after the timeout"
+hold
+touch -d '-2 hours' "$PENDING_DIR"/*.pdf
+APPROVAL_TIMEOUT_HOURS=3 "$RESOLVE" sweep
+check "still pending before the timeout" 1 "$(pending_count)"
+APPROVAL_TIMEOUT_HOURS=1 "$RESOLVE" sweep
+check "delivered after the timeout" 1 "$(outbox_count)"
+check "timeout logged" 1 "$(grep -c 'timeout' "$LOGFILE")"
+reset
+hold
+touch -d '-2 days' "$PENDING_DIR"/*.pdf
+APPROVAL_TIMEOUT_HOURS=0 "$RESOLVE" sweep
+check "timeout 0 waits forever" 1 "$(pending_count)"
+reset
+
+echo "# a failing notifier delivers directly"
+pdf scan1.pdf "Page 1"; sleep 0.01; pdf scan2.pdf "Page 2"
+APPROVAL_EMAIL=me@example.org NOTIFY=false "$MERGE"
+check "delivered" 1 "$(outbox_count)"
+check "pending empty" 0 "$(pending_count)"
+check "error logged" 1 "$(grep -c 'approval mail failed' "$LOGFILE")"
 reset
 
 if ((fail)); then

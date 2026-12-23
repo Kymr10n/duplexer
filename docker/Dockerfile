@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     inotify-tools \
     file \
     procps \
+    python3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Match the owner of the mounted directories, see USER_ID/GROUP_ID in .env
@@ -14,7 +15,7 @@ RUN groupadd -g "$GID" duplexer && useradd -u "$UID" -g "$GID" -M -s /bin/bash d
     && mkdir -p /duplex-inbox /paperless-consume /logs /app \
     && chown duplexer:duplexer /duplex-inbox /paperless-consume /logs
 
-COPY --chmod=755 scripts/*.sh /app/
+COPY --chmod=755 scripts/ /app/
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD /app/health_check.sh

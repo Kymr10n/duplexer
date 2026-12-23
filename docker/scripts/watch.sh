@@ -9,15 +9,25 @@ HEARTBEAT_INTERVAL="${HEARTBEAT_INTERVAL:-300}"
 INOTIFY_TIMEOUT="${INOTIFY_TIMEOUT:-60}"
 MERGE="$(dirname "$0")/merge_once.sh"
 ROTATE="$(dirname "$0")/logrotate.sh"
+RESOLVE="$(dirname "$0")/resolve.sh"
 
 mkdir -p "$(dirname "$LOGFILE")" "$INBOX"
-log INFO "watcher started, monitoring $INBOX (heartbeat ${HEARTBEAT_INTERVAL}s, poll ${INOTIFY_TIMEOUT}s)"
+if approval_enabled; then
+  mkdir -p "$PENDING_DIR" "$REJECTED_DIR"
+  gate="approval by mail to $APPROVAL_EMAIL, timeout ${APPROVAL_TIMEOUT_HOURS}h"
+else
+  gate="direct delivery"
+fi
+log INFO "watcher started, monitoring $INBOX ($gate, heartbeat ${HEARTBEAT_INTERVAL}s, poll ${INOTIFY_TIMEOUT}s)"
 
 last_heartbeat=0
 while true; do
   inotifywait -q -t "$INOTIFY_TIMEOUT" -e close_write,moved_to,create "$INBOX" >/dev/null 2>&1 || true
 
   "$MERGE" || log WARN "merge_once.sh exited with code $? (continuing)"
+  if approval_enabled; then
+    "$RESOLVE" sweep || log WARN "resolve.sh sweep exited with code $? (continuing)"
+  fi
 
   now=$(date +%s)
   if ((now - last_heartbeat >= HEARTBEAT_INTERVAL)); then
