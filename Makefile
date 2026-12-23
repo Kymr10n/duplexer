@@ -8,6 +8,7 @@ IMAGE_NAME ?= duplexer:latest
 CONTAINER_NAME ?= duplexer
 USER_ID ?= 1000
 GROUP_ID ?= 1000
+TMPDIR ?= /tmp
 
 BUILD_ARGS = --build-arg UID=$(USER_ID) --build-arg GID=$(GROUP_ID) -t $(IMAGE_NAME) ./docker
 REMOTE = docker --context $(DOCKER_CONTEXT)
@@ -61,8 +62,11 @@ dev-shell:
 
 # --- Tests ------------------------------------------------------------------
 # Needs shellcheck, qpdf, pdftotext (poppler-utils) and python3.
+test: export PYTHONPYCACHEPREFIX = $(TMPDIR)/duplexer-pycache
 test:
 	shellcheck -x -P SCRIPTDIR $(SCRIPTS)
+	python3 -m py_compile docker/scripts/*.py
+	python3 -m unittest discover -s test -p 'test_*.py'
 	test/test_merge.sh
 
 # Same, inside a container, for hosts without those tools.

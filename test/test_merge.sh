@@ -177,6 +177,25 @@ APPROVAL_TIMEOUT_HOURS=0 "$RESOLVE" sweep
 check "timeout 0 waits forever" 1 "$(pending_count)"
 reset
 
+echo "# the approval mail carries the links and the document"
+pdf scan1.pdf "Page 1" "Page 3"; sleep 0.01; pdf scan2.pdf "Page 4" "Page 2"
+mkdir -p "$WORK/mail"
+APPROVAL_EMAIL=me@example.org SMTP_HOST=mail.example.org SMTP_USER=user SMTP_PASSWORD=secret \
+  WEBHOOK_EXTERNAL_URL=https://duplexer.example.org/ NOTIFY_DRY_RUN="$WORK/mail" "$MERGE"
+token=$(pending_token)
+check "still pending" 1 "$(pending_count)"
+check "mail written" 1 "$(find "$WORK/mail" -name "$token.eml" | wc -l)"
+check "mail content" "me@example.org|1|$(stat -c %s "$PENDING_DIR"/*.pdf)|True|True|True" \
+  "$(python3 "$HERE/read_mail.py" "$WORK/mail/$token.eml" "$token")"
+reset
+
+echo "# missing mail settings deliver directly"
+pdf scan1.pdf "Page 1"; sleep 0.01; pdf scan2.pdf "Page 2"
+APPROVAL_EMAIL=me@example.org "$MERGE"
+check "delivered" 1 "$(outbox_count)"
+check "reason logged" 1 "$(grep -c 'mail not configured' "$LOGFILE")"
+reset
+
 echo "# a failing notifier delivers directly"
 pdf scan1.pdf "Page 1"; sleep 0.01; pdf scan2.pdf "Page 2"
 APPROVAL_EMAIL=me@example.org NOTIFY=false "$MERGE"

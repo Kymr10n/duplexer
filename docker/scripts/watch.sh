@@ -10,10 +10,14 @@ INOTIFY_TIMEOUT="${INOTIFY_TIMEOUT:-60}"
 MERGE="$(dirname "$0")/merge_once.sh"
 ROTATE="$(dirname "$0")/logrotate.sh"
 RESOLVE="$(dirname "$0")/resolve.sh"
+WEBHOOK="$(dirname "$0")/webhook.py"
 
 mkdir -p "$(dirname "$LOGFILE")" "$INBOX"
 if approval_enabled; then
   mkdir -p "$PENDING_DIR" "$REJECTED_DIR"
+  "$WEBHOOK" &
+  WEBHOOK_PID=$!
+  trap 'kill "$WEBHOOK_PID" 2>/dev/null' EXIT
   gate="approval by mail to $APPROVAL_EMAIL, timeout ${APPROVAL_TIMEOUT_HOURS}h"
 else
   gate="direct delivery"
@@ -27,6 +31,8 @@ while true; do
   "$MERGE" || log WARN "merge_once.sh exited with code $? (continuing)"
   if approval_enabled; then
     "$RESOLVE" sweep || log WARN "resolve.sh sweep exited with code $? (continuing)"
+    kill -0 "$WEBHOOK_PID" 2>/dev/null ||
+      log_once webhook ERROR "webhook server is not running, the health check will restart the container"
   fi
 
   now=$(date +%s)
